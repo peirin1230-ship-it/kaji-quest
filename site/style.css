@@ -149,6 +149,14 @@ button:disabled { opacity: .4; cursor: default; }
 .hc-next .done-btn { grid-area: btn; }
 .hc-next.is-clear { display: block; padding: 14px 16px; background: linear-gradient(135deg, var(--primary-soft), var(--card) 70%); }
 .hc-next.is-clear .hc-t { font-size: 14.5px; font-weight: 600; color: var(--text-2); margin-top: 2px; }
+.hc-rest { display: grid; gap: 3px; }
+.hc-rest > * { grid-area: auto; }
+.hc-rest .hc-t { font-size: 17px; }
+.hc-rest .hc-m { margin-bottom: 10px; line-height: 1.5; }
+.hc-go { display: flex; flex-wrap: wrap; gap: 8px; }
+.hc-go button { flex: 1 1 140px; justify-content: center; }
+.hc-go .num { font-family: var(--font-num); margin-left: 2px; }
+.hc-rest .actions { margin-top: 6px; }
 
 /* ---- ページ内ナビ ---- */
 .nav { position: sticky; top: 0; z-index: 20; background: color-mix(in srgb, var(--paper) 80%, transparent); -webkit-backdrop-filter: blur(16px) saturate(1.6); backdrop-filter: blur(16px) saturate(1.6); border-bottom: 1px solid color-mix(in srgb, var(--line-2) 70%, transparent); }
@@ -164,7 +172,7 @@ button:disabled { opacity: .4; cursor: default; }
 .nav-date.is-past { border-color: var(--accent); color: var(--accent-ink); }
 
 /* ---- 並び（スマホは 1 列、広い画面は 2 列） ---- */
-main { max-width: 680px; min-height: 100vh; margin: 0 auto; padding: 14px 14px 28px; display: grid; gap: 14px; align-content: start; }   /* 読み込み中もフッターを画面の外に（ずれを出さない） */
+main { max-width: 680px; min-height: 100vh; margin: 0 auto; padding: 14px 14px 28px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; align-content: start; }   /* 読み込み中もフッターを画面の外に（ずれを出さない） */
 .col { display: contents; }
 @media (max-width: 1099px) {
   #search { order: 1; } #tasks { order: 2; } #menu { order: 3; } #tip { order: 4; } #basics { order: 5; } #quick { order: 6; }
@@ -621,3 +629,17 @@ body.busy::after { content: ""; position: fixed; top: 0; left: 0; right: 0; z-in
 @keyframes cel-fall { 0% { opacity: 1; transform: translateY(0) rotate(var(--r)); } 100% { opacity: 0; transform: translateY(340px) rotate(calc(var(--r) + 300deg)); } }
 .medal.is-up .ring { animation: lv-glow 1.4s ease-out 3; }
 @keyframes lv-glow { 0% { box-shadow: 0 0 0 0 var(--rk); } 100% { box-shadow: 0 0 0 16px transparent; } }
+
+/* ---- 記録のお休み（body.is-rest。prefs.json の rest）: 記録の欄を隠し、買い物メモと掃除の調べ物を上に ---- */
+.is-rest #streak, .is-rest #tasks, .is-rest #quick, .is-rest #week, .is-rest #today-log, .is-rest .skip,
+.is-rest .nav-chip[data-go^="slot-"], .is-rest .nav-chip[data-go="quick"], .is-rest .nav-chip[data-go="week"], .is-rest .nav-chip[data-go="today-log"],
+body:not(.is-rest) .rest-only, .is-rest .rec-only { display: none; }
+.is-rest #shopping { order: -6; } .is-rest #search { order: -5; } .is-rest #menu { order: -4; } .is-rest #refill { order: -3; } .is-rest #basics { order: -2; } .is-rest #tip { order: -1; }
+.is-rest .nav-chip[data-go="shopping"] { order: 1; } .is-rest .nav-chip[data-go="menu"] { order: 2; } .is-rest .nav-chip[data-go="refill"] { order: 3; }
+.is-rest .nav-chip[data-go="basics"] { order: 4; } .is-rest .nav-chip[data-go="tip"] { order: 5; } .is-rest .nav-chip[data-go="achievements"] { order: 6; margin-right: auto; }
+.task.look { grid-template-columns: minmax(0, 1fr) auto; }
+.task.look > .main { grid-area: 1 / 1; } .task.look > .btns { grid-area: 1 / 2; }
+.task.look + .task::before, .task + .task.look::before { left: 8px; }
+.place-chips { margin: 4px 0 8px; }
+ol.steps-list { margin: 0; padding-left: 22px; color: var(--text-2); font-size: 14px; line-height: 1.7; }
+ol.steps-list .mt { margin-left: 8px; color: var(--muted); font-size: 12.5px; }

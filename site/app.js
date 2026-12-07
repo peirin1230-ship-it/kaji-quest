@@ -29,7 +29,7 @@ const SLOTS = [{ id: 'morning', ja: '朝', from: 4, to: 11 }, { id: 'noon', ja: 
 const SLOT_JA = Object.fromEntries(SLOTS.map(s => [s.id, s.ja]));
 const slotOfHour = h => { if (h < 4) h += 24; return (SLOTS.find(s => h >= s.from && h < s.to) || SLOTS[2]).id; };
 
-const state = { routines: [], config: {}, token: '', months: new Map(), streak: 0, busy: false, showMenu: false, tips: [], tipOffset: 0, showTips: false, viewDate: '', q: '', basics: [], openChapter: '', badges: [], earned: {}, showTrophy: false, openSteps: new Map(), showRefill: false, prefsFile: { sha: null, data: { hidden: [] } }, shopFile: { sha: null, data: { items: [], recent: [] } }, shopDraft: '', shopFocus: false, trophyCat: '', areaXp: {}, lvFocus: '', lvUp: [] };
+const state = { routines: [], config: {}, token: '', months: new Map(), streak: 0, busy: false, showMenu: false, tips: [], tipOffset: 0, showTips: false, viewDate: '', q: '', basics: [], openChapter: '', badges: [], earned: {}, showTrophy: false, openSteps: new Map(), showRefill: false, prefsFile: { sha: null, data: { hidden: [] } }, shopFile: { sha: null, data: { items: [], recent: [] } }, shopDraft: '', shopFocus: false, trophyCat: '', areaXp: {}, lvFocus: '', lvUp: [], menuPlace: '' };
 
 const $ = (sel, el = document) => el.querySelector(sel);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -87,6 +87,19 @@ const hiddenKeys = () => (state.prefsFile && state.prefsFile.data && Array.isArr
 const isHidden = key => hiddenKeys().includes(key);
 const activeRoutines = () => state.routines.filter(r => !isHidden(r.id));
 const stepsOf = r => (r && Array.isArray(r.steps)) ? r.steps.filter(st => !isHidden(st.id)) : [];
+// 記録のお休み: prefs.json の rest: { from }（再開すると rests: [{ from, to }] に移る）。お休み中は記録の欄（今日のタスク・後から記録・今週・記録）を隠し、
+// 買い物メモと掃除の調べ物（メニュー・補充・教科書・コツ）を上に出す。お休みの日は連続（ストリーク）を切らず、週の目標の未達にも数えない。
+// recipi もこれを見て、お休み中は kaji-quest に調理・献立の記録を書かない
+const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const prefsData = () => (state.prefsFile && state.prefsFile.data) || {};
+const restNow = () => { const r = prefsData().rest; return r && typeof r === 'object' && DATE_RE.test(r.from || '') ? r : null; };
+const isResting = () => !!restNow();
+function restRanges() {
+  const out = (Array.isArray(prefsData().rests) ? prefsData().rests : []).filter(x => x && DATE_RE.test(x.from || '') && DATE_RE.test(x.to || ''));
+  const r = restNow(); return r ? [...out, { from: r.from, to: '9999-12-31' }] : out;
+}
+const isRestDay = ds => restRanges().some(x => ds >= x.from && ds <= x.to);
+const restInWeek = ws => restRanges().length > 0 && [0, 1, 2, 3, 4, 5, 6].some(i => isRestDay(addDays(ws, i)));
 // 見込み。手順を削除していれば、その分を引く
 const estOf = r => { const hid = (r && Array.isArray(r.steps)) ? r.steps.filter(st => isHidden(st.id)) : []; return hid.length ? Math.max(1, Math.round(r.est_minutes - hid.reduce((m, st) => m + (+st.est_minutes || 0), 0))) : +r.est_minutes; };
 function stepTask(id) {
@@ -224,6 +237,29 @@ async function saveJsonFile(key, mutate, message) {
 }
 const fetchPrefs = () => fetchJsonFile('prefsFile');
 const savePrefs = (mutate, message) => saveJsonFile('prefsFile', mutate, message);
+// 記録のお休み／再開（prefs.json）。再開した日は記録する日として扱う（お休みは前日まで）
+const REST_KEY = 'kq_rest';
+function setRestClass(on) {
+  document.body.classList.toggle('is-rest', on);
+  try { if (on) localStorage.setItem(REST_KEY, '1'); else localStorage.removeItem(REST_KEY); } catch { /* 保存できなくても動く */ }
+}
+async function setRest(on) {
+  if (!requireToken() || on === isResting()) return;
+  const today = nowParts().date;
+  await run(async () => {
+    await savePrefs(d => {
+      if (on) d.rest = { from: today };
+      else if (d.rest) {
+        const from = DATE_RE.test(d.rest.from || '') ? d.rest.from : today; const to = addDays(today, -1);
+        if (to >= from) d.rests = [...(Array.isArray(d.rests) ? d.rests : []), { from, to }];
+        delete d.rest;
+      }
+      return d;
+    }, `prefs: ${on ? 'rest from' : 'resume'} ${today} [skip ci]`);
+    state.streak = await computeStreak(today);
+  }, on ? '記録をお休みにした。上のカードか ⚙ から再開できる' : '記録を再開した');
+  window.scrollTo({ top: 0, behavior: 'auto' });
+}
 async function hideTask(key) {
   if (!requireToken()) return;
   await run(async () => { await savePrefs(d => { d.hidden = [...new Set([...(d.hidden || []), key])]; return d; }, `prefs: hide ${key} [skip ci]`); }, '削除した。⚙ の「削除したタスク」から戻せる');
@@ -312,7 +348,7 @@ function shoppingHTML(all) {
     ${chips ? `<div class="chips shop-chips">${chips}</div>` : ''}
     ${open.length ? `<ul class="shop">${open.map(row).join('')}</ul>` : `<p class="empty">まだ何もない。補充のカートのボタンからも足せる</p>`}
     ${done.length ? `<h3 class="group">買った <span class="sub">${done.length} 点 ・ まだ記録していない</span></h3><ul class="shop">${done.map(row).join('')}</ul>
-      <button class="primary wide shop-record" data-act="shop-record">${ic('check')}<span>買い物を記録 <small>${done.length} 点 ・ +${done.length * SHOP_XP} XP</small></span></button>` : ''}
+      <button class="primary wide shop-record" data-act="shop-record">${ic('check')}<span>買い物を記録 <small>${done.length} 点 ・ ${isResting() ? 'recipi の在庫に取り込める' : `+${done.length * SHOP_XP} XP`}</small></span></button>` : ''}
     <div class="actions left"><button class="ghost small" data-act="shop-share">${ic('share')}共有・コピー</button></div>
     ${pastItems ? `<p class="shop-total">${ic('trophy')}<span>これまで <b class="num">${pastDays}</b> 日 ・ <b class="num">${pastItems}</b> 点の買い物。実績とバッジに数えている</span></p>` : ''}`;
 }
@@ -334,7 +370,8 @@ function targetInfo(date, entries) {
   const t = state.config.target || {}; const final = +t.final_weighted_minutes || 0; const after = +t.auto_downshift_after_miss || 0;
   const wn = weekNoOf(date); let penalty = 0, misses = 0;
   for (let w = 1; w < wn; w++) {                       // 過去の週を順に見て、連続未達なら 1 段階下げる（§6.3）
-    const a = weekStartOf(w); const got = sumWeighted(entries, a, addDays(a, 6));
+    const a = weekStartOf(w); if (restInWeek(a)) continue;   // お休みの日がある週は未達に数えない
+    const got = sumWeighted(entries, a, addDays(a, 6));
     if (got < final * ratioFor(w, penalty)) { misses++; if (after && misses >= after) { penalty++; misses = 0; } } else misses = 0;
   }
   const ratio = ratioFor(wn, penalty);
@@ -345,8 +382,8 @@ async function computeStreak(today) {
   let n = 0;
   for (let guard = 0; guard < 24; guard++) {
     const days = new Set(allEntries().filter(e => COUNTED.has(e.status)).map(e => e.date));
-    let d = days.has(today) ? today : addDays(today, -1); n = 0;
-    while (days.has(d)) { n++; d = addDays(d, -1); }
+    let d = days.has(today) || isRestDay(today) ? today : addDays(today, -1); n = 0;
+    while (days.has(d) || isRestDay(d)) { if (days.has(d)) n++; d = addDays(d, -1); }   // お休みの日は数えず、切らずに通り過ぎる
     const earliest = monthStart([...state.months.keys()].sort()[0]);
     if (d >= earliest) return n;
     const prev = addDays(earliest, -1);
@@ -378,6 +415,7 @@ function render() {
   $('#today-log').innerHTML = logHTML(date, todays);
   renderSearch(date, todays, entries);
   document.body.classList.toggle('busy', state.busy);
+  setRestClass(isResting());
   decorateCards(); requestAnimationFrame(updateNav);
   if (pendingGo && state.loaded && !state.busy) { const g = pendingGo; pendingGo = null; requestAnimationFrame(() => goTo(g.id, g.fallback)); }
   if (state.shopFocus && !state.busy) { state.shopFocus = false; const inp = $('#shop-input'); if (inp) inp.focus({ preventScroll: true }); }
@@ -509,7 +547,17 @@ $('#nav').addEventListener('pointerup', ev => {
   navFiredAt = Date.now(); goTo(b.dataset.go, b.dataset.fallback);
 });
 $('#nav').addEventListener('click', ev => { const b = ev.target.closest('[data-go]'); if (!b || Date.now() - navFiredAt < 700) return; goTo(b.dataset.go, b.dataset.fallback); });
+// お休み中の上のカード: 買い物メモと掃除メニューへの近道、再開ボタン
+function restCardHTML() {
+  const r = restNow(); const open = shopItems().filter(i => !i.done).length;
+  return `<div class="hc-rest"><div class="hc-k">${ic('pause')}記録はお休み中 ・ ${jaDate(r.from)} から</div>
+    <div class="hc-t">買い物メモと、掃除のやり方を調べる用</div>
+    <div class="hc-m">連続日数と週の目標は止めてある。お休みの日は連続が切れない</div>
+    <div class="hc-go"><button class="primary" data-act="go" data-go="shopping">${ic('cart')}<span>買い物メモ${open ? ` <b class="num">${open}</b>` : ''}</span></button><button class="ghost" data-act="go" data-go="menu">${ic('broom')}<span>掃除メニュー</span></button></div>
+    <div class="actions left"><button class="ghost small" data-act="rest-off">${ic('undo')}記録を再開</button></div></div>`;
+}
 function progressHTML(today, date, entries) {
+  if (isResting()) return restCardHTML();
   const t = targetInfo(date, entries); const ws = mondayOf(date), we = addDays(ws, 6);
   const got = Math.round(sumWeighted(entries, ws, we)); const last = Math.round(sumWeighted(entries, addDays(ws, -7), addDays(ws, -1)));
   const pct = t.target ? Math.round(got / t.target * 100) : 0; const left = daysBetween(date, we) + 1;
@@ -635,8 +683,24 @@ function menuRowHTML(i, big) {
   const jd = done && justDone(r.id, '') ? ' just-done' : '';
   return `<li class="task has-rk ${rkOf(r.area)}${done ? ' is-done' : ''}${!done && score < 1 ? ' is-later' : ''}${jd}" data-id="${esc(r.id)}"><div class="lead">${tick}</div><div class="main"><div class="title">${ttBtn(ttIn(r, badge ? ' ' + badge : ''), done ? '' : `data-min="${est}"`)}</div><div class="meta">${meta}</div></div>${st.toggle ? `<div class="btns">${st.toggle}</div>` : ''}${st.list}</li>`;
 }
+// お休み中の掃除メニュー: 記録の丸は出さず、場所ごとの一覧から名前をタップしてやり方（やること・手順・コツ）を見る
+function lookRowHTML(r, meta, btns = '') {
+  return `<li class="task look has-rk ${rkOf(r.area)}" data-id="${esc(r.id)}"><div class="main"><div class="title">${ttBtn(ttIn(r))}</div><div class="meta">${meta}</div></div>${btns ? `<div class="btns">${btns}</div>` : ''}</li>`;
+}
+function menuLookHTML(items) {
+  const groups = new Map();
+  items.forEach(i => { const p = i.r.place || 'その他'; if (!groups.has(p)) groups.set(p, []); groups.get(p).push(i); });
+  const order = [...PLACES.filter(p => groups.has(p)), ...[...groups.keys()].filter(p => !PLACES.includes(p))];
+  const cur = groups.has(state.menuPlace) ? state.menuPlace : '';
+  const chip = (v, label) => `<button class="chip${cur === v ? ' is-on' : ''}" data-act="menu-place" data-place="${esc(v)}" aria-pressed="${cur === v}">${label}</button>`;
+  const chips = `<div class="chips place-chips">${chip('', `全部 ${items.length}`)}${order.map(p => chip(p, `${esc(p)} ${groups.get(p).length}`)).join('')}</div>`;
+  const row = i => { const n = stepsOf(i.r).length; return lookRowHTML(i.r, `<span>約 ${estOf(i.r)}分</span><span>目安 ${i.days}日ごと${n ? ` ・ 手順 ${n}` : ''}</span>`); };
+  const list = (cur ? [cur] : order).map(p => `<h3 class="group">${esc(p)}</h3><ul class="tasks">${groups.get(p).slice().sort((a, b) => a.days - b.days || a.r.title.localeCompare(b.r.title, 'ja')).map(row).join('')}</ul>`).join('');
+  return `${head('broom', '掃除メニュー', '名前をタップでやり方')}${chips}${list}`;
+}
 function menuHTML(date, entries) {
   const items = menuItems(date, entries); if (!items.length) return '';
+  if (isResting()) return menuLookHTML(items);
   const open = items.filter(i => i.since !== 0);
   const top = open.slice(0, 2);                                                       // 上位 2 件
   const big = open.find(i => i.days >= BIG_DAYS && i.score >= 1 && !top.includes(i)) || open.find(i => !top.includes(i));   // + 大物 1 件
@@ -695,7 +759,7 @@ function tipHTML(date, entries) {
     state.tips.forEach(t => { const k = t.topic || 'その他'; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(t); });
     list = [...groups].map(([k, arr]) => `<h3 class="group">${esc(k)}（${arr.length}）</h3>` + arr.map(t => tipItemHTML(t, stats, false)).join('')).join('');
   }
-  const done = practicedToday ? `<span class="sub done-mark">${ic('check')}実践した</span>` : `<button class="primary" data-act="tip-practiced" data-tip="${esc(tip.id)}">${ic('check')}<span>実践した</span></button>`;
+  const done = isResting() ? '' : practicedToday ? `<span class="sub done-mark">${ic('check')}実践した</span>` : `<button class="primary" data-act="tip-practiced" data-tip="${esc(tip.id)}">${ic('check')}<span>実践した</span></button>`;
   return `${head('bulb', '今日のコツ', `${esc(tip.topic || '')}${LEVEL_JA[tip.level] ? ` ・ ${LEVEL_JA[tip.level]}` : ''}${s && s.practiced ? ` ・ これまで ${s.practiced}回` : ''}`)}
     <div class="tip">${tipBoxHTML(tip)}</div>
     <div class="actions left">${done}<button class="ghost small" data-act="tip-next">別のコツ</button><button class="ghost small" data-act="tips-toggle">${state.showTips ? '閉じる' : `コツ一覧（${state.tips.length}）`}</button></div>${list}`;
@@ -754,6 +818,15 @@ function refillRowHTML(i) {
 }
 function refillHTML(date, entries) {
   const items = refillItems(date, entries); if (!items.length) return '';
+  if (isResting()) {   // お休み中: 全部を種類ごとに。🛒 で買い物メモへ
+    const groups = new Map();
+    items.forEach(i => { const g = i.r.group || 'その他'; if (!groups.has(g)) groups.set(g, []); groups.get(g).push(i); });
+    const order = [...REFILL_GROUPS.filter(g => groups.has(g)), ...[...groups.keys()].filter(g => !REFILL_GROUPS.includes(g))];
+    const cart = r => `<button class="ghost icon-only" data-act="shop-add" data-text="${esc(shopNameOf(r))}" aria-label="買い物メモへ：${esc(shopNameOf(r))}" title="買い物メモへ">${ic('cart')}</button>`;
+    const body = state.showRefill ? order.map(g => `<h3 class="group">${esc(g)}</h3><ul class="tasks">${groups.get(g).map(i => lookRowHTML(i.r, `<span>${i.avg ? `だいたい ${i.avg}日ごと` : `目安 ${i.days}日ごと`}</span>`, cart(i.r))).join('')}</ul>`).join('') : '';
+    return `${head('bottle', '補充する物', '🛒 で買い物メモへ')}
+      <button class="ghost small wide more" data-act="refill-toggle" aria-expanded="${state.showRefill}">${state.showRefill ? '閉じる' : `一覧を見る（${items.length} 種）`}${ic('chev-d', 'chev')}</button>${body}`;
+  }
   const picks = [...items.filter(i => i.due).sort((a, b) => a.next - b.next), ...items.filter(i => i.since === 0)];
   let full = '';
   if (state.showRefill) {
@@ -803,10 +876,11 @@ function renderSearch(date, todays, entries) {
   const rHtml = routines.map(r => {
     const done = todays.filter(e => e.task_id === r.id && EARNED.has(e.status)); const s = r.schedule || {};
     const kind = s.type === 'interval' ? `目安 ${s.days}日ごと` : s.type === 'manual' ? (isRefill(r) ? '補充' : '後から記録') : s.type === 'weekly' ? `毎週 ${s.day}` : '毎日';
+    if (isResting()) return lookRowHTML(r, `約 ${estOf(r)}分 ・ ${kind}`, isRefill(r) ? `<button class="ghost icon-only" data-act="shop-add" data-text="${esc(shopNameOf(r))}" aria-label="買い物メモへ：${esc(shopNameOf(r))}" title="買い物メモへ">${ic('cart')}</button>` : '');
     return `<li class="task has-rk ${rkOf(r.area)}" data-id="${esc(r.id)}"><div class="lead">${tickHTML(false, 'data-act="done"', `完了：${r.title}`)}</div><div class="main"><div class="title">${ttBtn(ttIn(r))}</div><div class="meta">${r.est_minutes}分 → 換算 ${Math.round(weighted(r, r.est_minutes))}分 ・ ${kind}${done.length ? ` ・ この日 ${done.length} 回` : ''}</div></div></li>`;
   }).join('');
   const html = (routines.length ? `<h3 class="group">タスク（${routines.length}）</h3><ul class="tasks">${rHtml}</ul>` : '')
-    + (tips.length ? `<h3 class="group">コツ（${tips.length}）</h3>${tips.map(t => tipItemHTML(t, stats, true)).join('')}` : '')
+    + (tips.length ? `<h3 class="group">コツ（${tips.length}）</h3>${tips.map(t => tipItemHTML(t, stats, !isResting())).join('')}` : '')
     + (chapters.length ? `<h3 class="group">教科書（${chapters.length}）</h3><ul class="tasks">${chapters.map(c => `<li class="task"><div class="lead"><span class="lead-ic">${ic('book')}</span></div><div class="main"><div class="title">${esc(c.title)}</div><div class="meta">${esc(c.summary || '')}</div></div><div class="btns"><button class="ghost small" data-act="chapter-open" data-ch="${esc(c.id)}">${ic('book')}開く</button></div></li>`).join('')}</ul>` : '')
     + (logs.length ? `<h3 class="group">記録（新しい順 ${logs.length} 件）</h3><ul class="log">${logs.map(e => logRowHTML(e, true)).join('')}</ul>` : '');
   box.innerHTML = html || '<p class="empty">見つからない</p>';
@@ -1263,6 +1337,9 @@ document.addEventListener('click', ev => {
     case 'undo': undo(b.dataset.entry); break;
     case 'pass': recordPass(); break;
     case 'menu-toggle': state.showMenu = !state.showMenu; render(); break;
+    case 'menu-place': state.menuPlace = b.dataset.place || ''; render(); break;
+    case 'go': goTo(b.dataset.go); break;
+    case 'rest-off': setRest(false); break;
     case 'tip-practiced': recordTip(b.dataset.tip); break;
     case 'tip-next': state.tipOffset++; render(); break;
     case 'tips-toggle': state.showTips = !state.showTips; render(); break;
@@ -1287,7 +1364,12 @@ function openDetail(r, slot, min) {
   detailTip = tipForRoutine(r, tipStats(allEntries()));
   $('#detail-tip-wrap').hidden = !detailTip;
   if (detailTip) { $('#detail-tip').innerHTML = tipBoxHTML(detailTip); $('#detail-tip-practiced').checked = false; }
-  $('#detail-title').textContent = r.title; $('#detail-w').textContent = `負荷の係数 ×${weightOf(r).toFixed(2)}${isToday() ? '' : ` ・ ${jaDate(viewDate())} に記録`}`;
+  $('#detail-title').textContent = r.title;
+  $('#detail-w').textContent = isResting() ? `約 ${estOf(r)}分${isMenu(r) ? ` ・ 目安 ${Math.max(1, +r.schedule.days || 7)}日ごと` : ''}` : `負荷の係数 ×${weightOf(r).toFixed(2)}${isToday() ? '' : ` ・ ${jaDate(viewDate())} に記録`}`;
+  const steps = stepsOf(r);   // 手順（お休み中だけ出す。ふだんは行の中で 1 つずつ記録する）
+  $('#detail-steps').innerHTML = steps.map(st => `<li><span>${esc(st.title)}</span><span class="mt">${+st.est_minutes || 1}分</span></li>`).join('');
+  $('#detail-steps-wrap').hidden = !steps.length;
+  $('#detail-cancel').textContent = isResting() ? '閉じる' : 'やめる';
   const opts = [...new Set([detailMin, estOf(r), ...(r.quick_minutes || []).map(Number), 1, 2, 3, 5, 10, 15, 20, 30, 45, 60, 90, 120].filter(n => n > 0))].sort((a, b) => a - b);
   $('#detail-minutes').innerHTML = opts.map(m => `<button type="button" class="chip${m === detailMin ? ' is-on' : ''}" data-min="${m}">${m}分</button>`).join('');
   $('#detail-slot').innerHTML = SLOTS.map(s => `<button type="button" class="chip${s.id === detailSlot ? ' is-on' : ''}" data-slot="${s.id}">${s.ja}</button>`).join('');
@@ -1321,13 +1403,20 @@ $('#dlg-detail').addEventListener('click', ev => {
 });
 
 // 設定（トークン）
+function renderRestSetting() {
+  const r = restNow();
+  $('#rest-status').textContent = r ? `${jaDate(r.from)} からお休み中。上に買い物メモと掃除メニューを出している` : '毎日の記録をやめるときに。買い物メモと掃除メニューを上に出し、連続日数と週の目標を止める（recipi も調理を書かない）';
+  $('#rest-toggle').textContent = r ? '記録を再開する' : '記録をお休みする';
+}
 function openSettings() {
   $('#token').value = state.token; $('#settings-status').textContent = state.token ? '保存済み（この端末のみ）' : '未設定';
+  renderRestSetting();
   renderHiddenList();
   $('#dlg-settings').showModal();
 }
 $('#hidden-list').addEventListener('click', ev => { const b = ev.target.closest('button[data-act="unhide"]'); if (b && !state.busy) unhideTask(b.dataset.key); });
 $('#btn-settings').addEventListener('click', openSettings);
+$('#rest-toggle').addEventListener('click', () => { if (state.busy) return; $('#dlg-settings').close(); setRest(!isResting()); });
 $('#settings-close').addEventListener('click', () => $('#dlg-settings').close());
 $('#settings-save').addEventListener('click', () => {
   state.token = $('#token').value.trim();
@@ -1373,6 +1462,7 @@ async function loadLogs() {
 async function reload() { await run(async () => { await loadLogs(); state.loaded = true; }); }
 async function init() {
   { const t = nowParts().date; renderSky(t, t); }   // 空・あいさつ・日付はすぐ出す
+  try { document.body.classList.toggle('is-rest', localStorage.getItem(REST_KEY) === '1'); } catch { /* 読めなければふだんの並び */ }   // 前回お休み中なら、読み込み中からその並びで
   try { state.token = localStorage.getItem(TOKEN_KEY) || ''; } catch { state.token = ''; }
   let logs = null;
   try {

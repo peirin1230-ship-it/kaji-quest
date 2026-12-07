@@ -162,32 +162,36 @@
     <label>やること</label>
     <ul class="check" id="detail-check"></ul>
   </div>
+  <div class="field rest-only" id="detail-steps-wrap" hidden>
+    <label>手順</label>
+    <ol class="check steps-list" id="detail-steps"></ol>
+  </div>
   <div class="field" id="detail-tip-wrap" hidden>
     <label><svg class="ic"><use href="#i-bulb"/></svg> コツ</label>
     <div class="tip" id="detail-tip"></div>
-    <label class="chk"><input type="checkbox" id="detail-tip-practiced"> このコツを実践した</label>
+    <label class="chk rec-only"><input type="checkbox" id="detail-tip-practiced"> このコツを実践した</label>
   </div>
-  <div class="field">
+  <div class="field rec-only">
     <label>所要時間</label>
     <div class="chips" id="detail-minutes"></div>
     <input type="number" id="detail-custom" inputmode="numeric" min="1" max="600" placeholder="それ以外なら分を入力" aria-label="所要時間（分）">
   </div>
-  <div class="field">
+  <div class="field rec-only">
     <label>時間帯</label>
     <div class="chips" id="detail-slot"></div>
   </div>
-  <div class="field">
+  <div class="field rec-only">
     <label>気分（任意）</label>
     <div class="chips" id="detail-mood"></div>
   </div>
-  <div class="field">
+  <div class="field rec-only">
     <label for="detail-note">気づき（1行・任意）</label>
     <input type="text" id="detail-note" maxlength="140" placeholder="先に鍋を浸けておくと早い">
   </div>
   <div class="actions sheet-actions">
     <button type="button" class="ghost" id="detail-cancel">やめる</button>
-    <button type="button" class="ghost" id="detail-partial">70点で完了</button>
-    <button type="button" class="primary" id="detail-done">完了</button>
+    <button type="button" class="ghost rec-only" id="detail-partial">70点で完了</button>
+    <button type="button" class="primary rec-only" id="detail-done">完了</button>
   </div>
   <div class="danger-row">
     <button type="button" class="ghost tiny danger" id="detail-delete">このタスクを削除…</button>
@@ -217,6 +221,11 @@
     <button type="button" class="primary" id="settings-save">保存</button>
   </div>
   <p class="help small">トークンはこの端末のブラウザにだけ保存され、GitHub API 以外には送らない。</p>
+  <div class="field">
+    <label class="field-label">記録のお休み（prefs.json に保存）</label>
+    <p class="help small" id="rest-status"></p>
+    <button type="button" class="ghost small" id="rest-toggle">記録をお休みする</button>
+  </div>
   <div class="field">
     <label class="field-label">削除したタスク（「戻す」でページに戻る。一覧は prefs.json に保存）</label>
     <ul class="hidden-list" id="hidden-list"></ul>
